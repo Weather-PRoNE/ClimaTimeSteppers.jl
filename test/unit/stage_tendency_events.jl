@@ -95,6 +95,68 @@ end
     @test count(r -> r[1] === :hook, silent) == 8
 end
 
+# Test-local fanout: forwards each event to every observer, in order.
+struct Fanout{T <: Tuple}
+    observers::T
+end
+Fanout(os...) = Fanout(os)
+(f::Fanout)(e) = (foreach(o -> o(e), f.observers); nothing)
+
+# Deliberately faulty fanout: B never sees the first tendency exit.
+mutable struct DroppingFanout
+    a::Any
+    b::Any
+    dropped::Bool
+end
+function (f::DroppingFanout)(e)
+    f.a(e)
+    if !f.dropped && is_tendency(e) && e.phase === :exit
+        f.dropped = true
+    else
+        f.b(e)
+    end
+    return nothing
+end
+
+# Second observer: copies only `(tag, step, stage)` of every event.
+struct TagObserver
+    trace::Vector{Any}
+end
+(o::TagObserver)(e) = (push!(o.trace, (event_tag(e), e.ctx.step, e.ctx.stage)); nothing)
+
+# Drops run-specific array ids so traces of separate runs compare.
+strip_ids(trace) = [r[1:3] for r in trace if r[1] !== :hook]
+
+@testset "fanout of two observers matches their solo traces ($FT)" for FT in
+                                                                       (Float32, Float64)
+    run(observer) = two_steps(fused_prob(FT, Any[]), ars343(); solver_observer = observer)
+    solo_a, solo_b = TraceObserver(Any[]), TagObserver(Any[])
+    u_a, u_b = run(solo_a).u, run(solo_b).u
+    fan_a, fan_b = TraceObserver(Any[]), TagObserver(Any[])
+    u_fan = run(Fanout(fan_a, fan_b)).u
+    u_none = two_steps(fused_prob(FT, Any[]), ars343()).u
+
+    @test strip_ids(fan_a.trace) == strip_ids(solo_a.trace)
+    @test fan_b.trace == solo_b.trace
+    # Every tendency pair reaches each observer exactly once.
+    for t in (strip_ids(fan_a.trace), fan_b.trace)
+        @test count(r -> r[1] == (:stage_tendency, :entry) || r[1] === :entry, t) == 8
+        @test count(r -> r[1] == (:stage_tendency, :exit) || r[1] === :exit, t) == 8
+    end
+    @test length(fan_b.trace) == length(fan_a.trace)
+    # Composition adds observation, not numerics.
+    @test reinterpret(UInt8, u_fan) == reinterpret(UInt8, u_none)
+    @test reinterpret(UInt8, u_a) == reinterpret(UInt8, u_none)
+    @test reinterpret(UInt8, u_b) == reinterpret(UInt8, u_none)
+
+    # Negative control: a fanout that drops one delivery is detected.
+    bad_a, bad_b = TraceObserver(Any[]), TagObserver(Any[])
+    run(DroppingFanout(bad_a, bad_b, false))
+    @test strip_ids(bad_a.trace) == strip_ids(solo_a.trace)
+    @test bad_b.trace != solo_b.trace
+    @test count(r -> r[1] == (:stage_tendency, :exit), bad_b.trace) == 7
+end
+
 @testset "no tendency pair without a fused hook ($FT)" for FT in (Float32, Float64)
     g = FT(γ)
     prob = ODEProblem(
