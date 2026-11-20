@@ -31,10 +31,13 @@ Solver events are implemented for IMEX ARK (`IMEXAlgorithm{Unconstrained}`)
 only. With `solver_observer = nothing` (the default) no context or event is
 constructed.
 
-Tendency evaluations (`T_exp_T_lim!`, and `T_imp!` on stages with a zero
-implicit diagonal) emit no events of their own. Their values are captured at
-assembly time, in the `T_exp`, `T_lim` and `T_imp` of [`AssemblyInputs`](@ref),
-which is sufficient to attribute the final assembly to its tendency channels.
+Every executed call of the fused explicit tendency `T_exp_T_lim!` is
+bracketed by one [`Operation`](@ref) pair with `site = :stage_tendency`, on
+every stage that evaluates it, stage 1 included; a stage whose explicit
+column and weight are both zero evaluates nothing and emits no pair. `T_imp!`
+evaluated explicitly on a stage with a zero implicit diagonal emits no event
+of its own. All tendency values are also captured at assembly time, in the
+`T_exp`, `T_lim` and `T_imp` of [`AssemblyInputs`](@ref).
 """
 struct EventContext{O, T, DT, DTG, TE, TI}
     observer::O
@@ -109,12 +112,14 @@ end
 
 Emitted with `phase = :entry` before and `phase = :exit` after a solver call of
 a user hook (`lim!`, `dss!`, `constrain_state!`, `cache!`, `cache_imp!`,
-`initialize_imp!`, or the `T_post_imp!` correction including its application),
-only when that call executes. `site` names the call site and `role` its part in
-the step (`:stage_construction`, `:stage_processing`,
-`:subordinate_stage_write`, `:final_limiter`, `:final_map`). `state` is the
-array the hook acts on; `extra` is the limiter reference `u` for `lim!`, the
-scratch `T_imp[i]` for the `T_post_imp!` correction, and `nothing` otherwise.
+`initialize_imp!`, the fused explicit tendency `T_exp_T_lim!`, or the
+`T_post_imp!` correction including its application), only when that call
+executes. `site` names the call site and `role` its part in the step
+(`:stage_construction`, `:stage_processing`, `:subordinate_stage_write`,
+`:tendency_evaluation`, `:final_limiter`, `:final_map`). `state` is the array
+the hook acts on; `extra` is the limiter reference `u` for `lim!`, the scratch
+`T_imp[i]` for the `T_post_imp!` correction, the outputs `(T_exp[i], T_lim[i])`
+for `T_exp_T_lim!`, and `nothing` otherwise.
 
 | `site`                       | `role`                     | hook               | `state` |
 |:-----------------------------|:---------------------------|:-------------------|:--------|
@@ -133,6 +138,7 @@ scratch `T_imp[i]` for the `T_post_imp!` correction, and `nothing` otherwise.
 | `:stage_constrain_post`      | `:stage_processing`        | `constrain_state!` | `U`     |
 | `:stage_cache_post`          | `:stage_processing`        | `cache!`           | `U`     |
 | `:stage_cache_fallback`      | `:subordinate_stage_write` | `cache_imp!`       | `U`     |
+| `:stage_tendency`            | `:tendency_evaluation`     | `T_exp_T_lim!`     | `U`     |
 | `:final_lim`                 | `:final_limiter`           | `lim!`             | `temp`  |
 | `:final_dss`                 | `:final_map`               | `dss!`             | `u`     |
 | `:final_constrain`           | `:final_map`               | `constrain_state!` | `u`     |
@@ -143,7 +149,10 @@ scratch `T_imp[i]` for the `T_post_imp!` correction, and `nothing` otherwise.
 `u` at `:stage_lim` and `:final_lim`, `T_imp[i]` at `:post_imp_correction` (whose
 exit follows `U .+= dtγ .* T_imp[i]`), and `nothing` elsewhere. For
 `:post_imp_correction`, `extra = T_imp[i]` still holds an earlier value at
-`phase = :entry`; it holds the correction only at `phase = :exit`.
+`phase = :entry`; it holds the correction only at `phase = :exit`. Likewise,
+at `:stage_tendency` (`extra = (T_exp[i], T_lim[i])`, stage `i` from `ctx`) the
+outputs hold the stage's tendencies only at `phase = :exit`; the pair follows
+the stage's implicit solve and precedes its [`EffectiveStorage`](@ref).
 """
 struct Operation{C, S, X}
     ctx::C
@@ -491,7 +500,12 @@ in later stages and the final update.
 ) where {i}
     has_exp_terms = !zero_column(typeof(a_exp), v_i) || !zero_coeff(typeof(b_exp), i)
     if has_exp_terms
-        has_T_exp_T_lim(f) && f.T_exp_T_lim!(T_exp[i], T_lim[i], U, p, t_exp)
+        # The only call of the fused hook in the stage loop, for every stage
+        # `i` including stage 1; observed as one `:stage_tendency` pair.
+        has_T_exp_T_lim(f) && op!(
+            ctx, :stage_tendency, :tendency_evaluation, U, (T_exp[i], T_lim[i]),
+            f.T_exp_T_lim!, T_exp[i], T_lim[i], U, p, t_exp,
+        )
     end
 
     # Implicit tendencies

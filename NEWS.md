@@ -17,6 +17,12 @@ main
   `IMEXAlgorithm{Unconstrained}` (SSP-constrained, Rosenbrock, multirate)
   throws an `ArgumentError`; explicit tableaux with the default constraint are
   supported; `solver_observer = nothing` is always accepted.
+- Per-stage tendency events: every executed call of the fused explicit
+  tendency `T_exp_T_lim!` in the IMEX ARK stage loop is bracketed by one
+  `Operation` pair (`site = :stage_tendency`, `role = :tendency_evaluation`,
+  `state = U`, `extra = (T_exp[i], T_lim[i])`), on every stage that evaluates
+  it, stage 1 included. Stages whose explicit column and weight are zero emit
+  no pair. Results without an observer are unchanged.
 
 v1.0.1
 -------

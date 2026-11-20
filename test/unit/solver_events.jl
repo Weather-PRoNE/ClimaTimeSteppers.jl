@@ -114,6 +114,7 @@ const ROLES = Dict(
     :stage_constrain_post => :stage_processing,
     :stage_cache_post => :stage_processing,
     :stage_cache_fallback => :subordinate_stage_write,
+    :stage_tendency => :tendency_evaluation,
     :final_lim => :final_limiter,
     :final_dss => :final_map,
     :final_constrain => :final_map,
@@ -121,10 +122,12 @@ const ROLES = Dict(
 )
 
 # Event sequence of one ARS343 step, derived from src/solvers/imex_ark.jl.
-# Stage 1 has a zero implicit diagonal and is skipped by every event. The
-# defaults are `initialize_imp! = Returns(nothing)` (wired),
+# Stage 1 has a zero implicit diagonal; its only events are the tendency pair
+# (`b_exp[1] = 0`, but later stages use its explicit tendency). The defaults
+# are `initialize_imp! = Returns(nothing)` (wired),
 # `update_cache = UpdateEvery(EndOfStage)` and
 # `update_constrain_state = UpdateEvery(EndOfStep)`; ARS343 is not FSAL.
+# `tendency = false` gives the sequence without the tendency pairs.
 function expected_trace(;
     newton_calls,
     init_imp = true,
@@ -132,9 +135,11 @@ function expected_trace(;
     constrain_stages = false,
     lim = false,
     post_imp = false,
+    tendency = true,
 )
     seq = Any[:StepStart]
     op(site) = push!(seq, (site, :entry), (site, :exit))
+    tendency && op(:stage_tendency)
     for _ in 2:4
         lim && op(:stage_lim)
         op(:stage_dss_pre)
@@ -154,6 +159,7 @@ function expected_trace(;
         op(:stage_dss_post)
         constrain_stages && op(:stage_constrain_post)
         op(cache_post ? :stage_cache_post : :stage_cache_fallback)
+        tendency && op(:stage_tendency)
         push!(seq, :EffectiveStorage)
     end
     push!(seq, :AssemblyInputs)
@@ -183,7 +189,8 @@ newton_calls_per_stage(log) = [
     end
     @test all(r -> r.step == 1 && r.t == 0 && r.dt == 1, log)
     @test all(r -> r.stage == 0 && r.dtγ === nothing, filter(r -> r.stage == 0, log))
-    @test all(r -> r.dtγ == γ, filter(r -> r.stage != 0, log))
+    @test all(r -> r.dtγ == γ, filter(r -> r.stage > 1, log))
+    @test all(r -> r.dtγ == 0, filter(r -> r.stage == 1, log))
     @test all(r -> r.stage != 0, events(log, :StageBaseline))
 end
 
@@ -375,6 +382,29 @@ end
     @test eltype(assembly.data[:b_imp].coeffs) == Float32
 end
 
+@testset "tendency pairs keep the existing event order" begin
+    rec = Recorder()
+    prob = make_prob(; T_lim! = (du, u, p, t) -> (du .= 0))
+    integrator = one_step(; prob, solver_observer = rec)
+    log = rec.log
+    is_pair(t) = t isa Tuple && first(t) === :stage_tendency
+    # Without the new pairs, the sequence is the one from before they existed.
+    @test filter(!is_pair, map(tag, log)) ==
+          expected_trace(; newton_calls = 0, lim = true, tendency = false)
+    @test map(tag, log) == expected_trace(; newton_calls = 0, lim = true)
+    entries = filter(r -> tag(r) == (:stage_tendency, :entry), log)
+    @test [r.stage for r in entries] == [1, 2, 3, 4]
+    # Stage 1 gains no stage limiter; the final limiter stays one call.
+    @test map(tag, filter(r -> r.stage == 1, log)) ==
+          [(:stage_tendency, :entry), (:stage_tendency, :exit)]
+    @test count(r -> tag(r) == (:final_lim, :entry), log) == 1
+    # At exit, the outputs hold the stage's tendencies (T_exp = 1, T_lim = 0).
+    exits = filter(r -> tag(r) == (:stage_tendency, :exit), log)
+    @test all(r -> r.data[:extra][1] == [1.0] && r.data[:extra][2] == [0.0], exits)
+    @test all(r -> r.data[:role] === :tendency_evaluation, exits)
+    @test same_bits(integrator.u, one_step(; prob).u)
+end
+
 @testset "unsupported algorithms reject an observer" begin
     prob = make_prob()
     ssp = IMEXAlgorithm(SSP333(), NewtonsMethod(; max_iters = 1))
@@ -432,6 +462,7 @@ end
     # UpdateEvery(EndOfStage) cache policy, the no-implicit cache site; then the final maps
     @test count(==(:stage_dss_pre), sites) == 3
     @test count(==(:stage_cache_no_implicit), sites) == 3
+    @test count(==(:stage_tendency), sites) == 4
     @test count(==(:final_dss), sites) == 1
     @test count(==(:final_constrain), sites) == 1
     @test count(==(:final_cache), sites) == 1
@@ -479,16 +510,20 @@ end
 # for the default hooks (wired `initialize_imp!`, cache at EndOfStage,
 # constraint at EndOfStep), no limiter and Newton with `max_iters = 1`. A
 # stage with a zero implicit diagonal runs no solve; its `T_imp!` evaluation,
-# if the tableau uses it, emits no event.
+# if the tableau uses it, emits no event. The explicit tendency is evaluated,
+# with its pair, only on stages whose explicit column or weight is nonzero.
 function expected_step_trace(tab)
     a = tab.a_imp.coeffs
+    ae, be = tab.a_exp.coeffs, tab.b_exp.coeffs
     s = size(a, 1)
     seq = Any[:StepStart]
     op(site) = push!(seq, (site, :entry), (site, :exit))
     for i in 1:s
+        tendency = !all(iszero, ae[:, i]) || !iszero(be[i])
         i ≠ 1 && op(:stage_dss_pre)
         if iszero(a[i, i])
             i ≠ 1 && op(:stage_cache_no_implicit)
+            tendency && op(:stage_tendency)
             continue
         end
         push!(seq, :StageBaseline)
@@ -497,6 +532,7 @@ function expected_step_trace(tab)
         op(:cache_imp_pre_newton)
         op(:stage_dss_post)
         (i == s && is_fsal(tab)) || op(:stage_cache_post)
+        tendency && op(:stage_tendency)
         push!(seq, :EffectiveStorage)
     end
     push!(seq, :AssemblyInputs)
@@ -546,6 +582,8 @@ end
     @test :stage_cache_post in sites(2)
     @test !(:stage_cache_post in sites(3)) && !(:stage_cache_fallback in sites(3))
     @test :stage_dss_post in sites(3)
+    # The last explicit column and weight are zero: no evaluation, no pair.
+    @test :stage_tendency in sites(1) && !(:stage_tendency in sites(3))
     @test integrator.cache.γ == 1 - √2 / 2
 end
 
@@ -568,9 +606,11 @@ end
     @test [r.stage for r in events(step1, :StageBaseline)] == [3, 4]
     @test [r.data[:i] for r in events(step1, :EffectiveStorage)] == [3, 4]
     stage2 = filter(r -> r.stage == 2, step1)
+    @test !all(iszero, tab.a_exp.coeffs[:, 2])
     @test map(tag, stage2) == [
         (:stage_dss_pre, :entry), (:stage_dss_pre, :exit),
         (:stage_cache_no_implicit, :entry), (:stage_cache_no_implicit, :exit),
+        (:stage_tendency, :entry), (:stage_tendency, :exit),
     ]
     @test all(r -> r.dtγ == 0, stage2)
     # The explicit T_imp! value of stage 2 is visible at assembly.
