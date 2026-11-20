@@ -66,6 +66,10 @@ end
     include("unit/stage_tendency_events.jl")
 end
 
+@safetestset "Solver events parity" begin
+    include("unit/solver_events_parity.jl")
+end
+
 @safetestset "Edge cases" begin
     include("unit/edge_cases.jl")
 end
