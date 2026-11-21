@@ -499,8 +499,9 @@ function reference_step(tab, u, dt)
     U = zeros(s)
     for i in 1:s
         prev = 1:(i - 1)
-        rhs = u + dt * sum(ae[i, j] for j in prev; init = 0.0) -
-              dt * sum(ai[i, j] * U[j] for j in prev; init = 0.0)
+        rhs =
+            u + dt * sum(ae[i, j] for j in prev; init = 0.0) -
+            dt * sum(ai[i, j] * U[j] for j in prev; init = 0.0)
         U[i] = rhs / (1 + dt * ai[i, i])
     end
     return u + dt * sum(be) - dt * sum(bi .* U), U

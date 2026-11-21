@@ -40,12 +40,75 @@ function state_vector(::Type{FT}; kwargs...) where {FT}
 end
 
 const BASELINE = Dict(
-    Float32 => UInt32[0x401fb3bc, 0x3f7d0043, 0x3f800000, 0x401d1812, 0x3f7754da, 0x3f718a6a, 0x3e038412, 0x3f880000, 0x3f880000, 0x3f8b7ca8, 0x3f8b7ca8, 0x3f8dbe54, 0x3f8dbe54, 0x3f900000, 0x3f900000, 0xbe94cdce, 0xbd495c67, 0xbee31d30, 0xbe0e8021, 0xbf1136f1, 0xbe59c5d8, 0xbf1d1812, 0xbe7754da, 0x4002440c, 0x3f2377d1, 0x402694dd, 0x3f79d0e3, 0x40343578, 0x3f8ddca6],
-    Float64 => UInt64[0x4003f67745fdd960, 0x3fefa00878ca60a0, 0x3ff0000000000000, 0x4003a302113580ec, 0x3feeea9b5aac8a38, 0x3fee314d06587720, 0x3fc070824001f927, 0x3ff1000000000000, 0x3ff1000000000000, 0x3ff16f94f2c74cd4, 0x3ff16f94f2c74cd4, 0x3ff1b7ca7963a66a, 0x3ff1b7ca7963a66a, 0x3ff2000000000000, 0x3ff2000000000000, 0xbfd299b99dc019b5, 0xbfa92b8cdf00be72, 0xbfdc63a5e767dcba, 0xbfc1d00427f17982, 0xbfe226de0bdf097e, 0xbfcb38bb1a6b41e0, 0xbfe3a302113580ec, 0xbfceea9b5aac8a38, 0x400048816bf6acb9, 0x3fe46efa54073204, 0x4004d29bb79aff6b, 0x3fef3a1c76cc1a42, 0x400686aed5bbddfa, 0x3ff1bb94ee8faa46],
+    Float32 => UInt32[
+        0x401fb3bc,
+        0x3f7d0043,
+        0x3f800000,
+        0x401d1812,
+        0x3f7754da,
+        0x3f718a6a,
+        0x3e038412,
+        0x3f880000,
+        0x3f880000,
+        0x3f8b7ca8,
+        0x3f8b7ca8,
+        0x3f8dbe54,
+        0x3f8dbe54,
+        0x3f900000,
+        0x3f900000,
+        0xbe94cdce,
+        0xbd495c67,
+        0xbee31d30,
+        0xbe0e8021,
+        0xbf1136f1,
+        0xbe59c5d8,
+        0xbf1d1812,
+        0xbe7754da,
+        0x4002440c,
+        0x3f2377d1,
+        0x402694dd,
+        0x3f79d0e3,
+        0x40343578,
+        0x3f8ddca6,
+    ],
+    Float64 => UInt64[
+        0x4003f67745fdd960,
+        0x3fefa00878ca60a0,
+        0x3ff0000000000000,
+        0x4003a302113580ec,
+        0x3feeea9b5aac8a38,
+        0x3fee314d06587720,
+        0x3fc070824001f927,
+        0x3ff1000000000000,
+        0x3ff1000000000000,
+        0x3ff16f94f2c74cd4,
+        0x3ff16f94f2c74cd4,
+        0x3ff1b7ca7963a66a,
+        0x3ff1b7ca7963a66a,
+        0x3ff2000000000000,
+        0x3ff2000000000000,
+        0xbfd299b99dc019b5,
+        0xbfa92b8cdf00be72,
+        0xbfdc63a5e767dcba,
+        0xbfc1d00427f17982,
+        0xbfe226de0bdf097e,
+        0xbfcb38bb1a6b41e0,
+        0xbfe3a302113580ec,
+        0xbfceea9b5aac8a38,
+        0x400048816bf6acb9,
+        0x3fe46efa54073204,
+        0x4004d29bb79aff6b,
+        0x3fef3a1c76cc1a42,
+        0x400686aed5bbddfa,
+        0x3ff1bb94ee8faa46,
+    ],
 )
 
 @testset "two steps without an observer match the baseline bitwise ($FT)" for FT in
-                                                                               (Float32, Float64)
+                                                                              (
+    Float32,
+    Float64,
+)
     UT = FT === Float32 ? UInt32 : UInt64
     for kwargs in ((;), (; solver_observer = nothing))
         v = state_vector(FT; kwargs...)

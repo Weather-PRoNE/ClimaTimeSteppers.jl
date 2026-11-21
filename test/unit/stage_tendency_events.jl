@@ -72,7 +72,8 @@ end
     @test iszero(tab.b_exp.coeffs[1]) && !iszero(tab.a_exp.coeffs[2, 1])
 
     trace = Any[]
-    integrator = two_steps(fused_prob(FT, trace), ars343(); solver_observer = TraceObserver(trace))
+    integrator =
+        two_steps(fused_prob(FT, trace), ars343(); solver_observer = TraceObserver(trace))
     @test count(r -> r[1] === :hook, trace) == 8
     @test count(r -> r[1] === :entry, trace) == 8
     @test count(r -> r[1] === :exit, trace) == 8
@@ -192,7 +193,8 @@ end
         FT[0], (zero(FT), FT(10)), nothing,
     )
     trace = Any[]
-    observed = two_steps(prob, ExplicitAlgorithm(tab); solver_observer = TraceObserver(trace))
+    observed =
+        two_steps(prob, ExplicitAlgorithm(tab); solver_observer = TraceObserver(trace))
     @test length(hooks) == 4
     @test tendency_rows(trace, :entry) == [(1, 1), (1, 3), (2, 1), (2, 3)]
     @test tendency_rows(trace, :exit) == [(1, 1), (1, 3), (2, 1), (2, 3)]

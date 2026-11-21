@@ -404,7 +404,8 @@ Shared by the IMEX-ARK and IMEX-SSPRK stage loops; `ctx` is an
             constrain_state!, U, p, t_exp,
         )
         no_implicit_stage &&
-            needs_update!(update_cache, EndOfStageSignal()) && op!(
+            needs_update!(update_cache, EndOfStageSignal()) &&
+            op!(
                 ctx, :stage_cache_no_implicit, :stage_construction, U, nothing,
                 cache!, U, p, t_exp,
             )
