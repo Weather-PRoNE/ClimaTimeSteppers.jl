@@ -147,12 +147,14 @@ for `T_exp_T_lim!`, and `nothing` otherwise.
 `U` is the stage state, `u` the step's state, `temp` the final-limiter scratch, and
 "iterate" the Newton iterate passed to `cache_imp!` before each residual. `extra` is
 `u` at `:stage_lim` and `:final_lim`, `T_imp[i]` at `:post_imp_correction` (whose
-exit follows `U .+= dtγ .* T_imp[i]`), and `nothing` elsewhere. For
-`:post_imp_correction`, `extra = T_imp[i]` still holds an earlier value at
-`phase = :entry`; it holds the correction only at `phase = :exit`. Likewise,
-at `:stage_tendency` (`extra = (T_exp[i], T_lim[i])`, stage `i` from `ctx`) the
-outputs hold the stage's tendencies only at `phase = :exit`; the pair follows
-the stage's implicit solve and precedes its [`EffectiveStorage`](@ref).
+exit follows `U .+= dtγ .* T_imp[i]`), `(T_exp[i], T_lim[i])` at `:stage_tendency`
+(stage `i` from `ctx`), and `nothing` elsewhere. For `:post_imp_correction`,
+`extra = T_imp[i]` still holds an earlier value at `phase = :entry`; it holds the
+correction only at `phase = :exit`. Likewise, at `:stage_tendency` the outputs hold
+the stage's tendencies only at `phase = :exit`. The pair follows the stage's
+construction and, on a stage with a nonzero implicit diagonal, its implicit solve,
+and precedes that stage's [`EffectiveStorage`](@ref); a stage with a zero implicit
+diagonal (an explicit stage) has no implicit solve and no `EffectiveStorage`.
 """
 struct Operation{C, S, X}
     ctx::C
